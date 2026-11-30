@@ -1,9 +1,9 @@
 # py-reframework
 
-**A readable RPA proof of concept inspired by UiPath's Robotic Enterprise
-Framework (REFramework).** It takes a list of date ranges, uses a practice
-website to download a statement for each eligible range, and records the
-outcome of each processed item.
+**Built with Python and Robot Framework and inspired by UiPath's Robotic
+Enterprise Framework (REFramework), this is a readable RPA proof of concept.**
+It takes a list of date ranges, uses a practice website to download a statement
+for each eligible range, and records the outcome of each processed item.
 
 The purpose is to show how a structured automation can be **modular, easier
 to understand, and more resilient**: shared lifecycle and error-handling
