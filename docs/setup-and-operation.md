@@ -39,15 +39,14 @@ Verify the tools:
 ## Configuration
 
 `process/config.csv` uses `setting,value` columns. It supplies the portal URL
-and login, input CSV path, output directory, maximum retries, retry delay,
-download timeout, and visible-demo pacing. Paths are resolved relative to the
-settings file's directory, so the sample values below point into `process/`.
+and non-secret operational settings: input CSV path, output directory, maximum
+retries, retry delay, download timeout, and visible-demo pacing. Paths are
+resolved relative to the settings file's directory, so the sample values
+below point into `process/`.
 
 | Setting | Meaning | Valid range / sample value |
 | --- | --- | --- |
 | `portal_url` | Initial portal page. | HTTP(S) URL without credentials or a fragment. |
-| `portal_username` | Portal login name. | Sample: `admin`, the practice site's public value. |
-| `portal_password` | Portal password. | Sample: `admin123`, the practice site's public value. |
 | `input_csv` | Transaction input file. | `input/transactions.csv` |
 | `output_dir` | Parent directory for run folders. | `output/runs` |
 | `max_retries` | Additional attempts after the first. | 0-10; sample: 1. |
@@ -64,24 +63,30 @@ directories. Batch initialization reads and validates the input, then creates
 the output directory and report. Retry settings apply only to the batch's
 identified temporary errors described below. Demo delays must be ordered
 short <= medium <= long. Every setting row must be present; custom settings
-files from an earlier version need the credential and demo rows too.
+files from an earlier version need the demo rows but should remove any
+`portal_username` or `portal_password` rows.
 
 ### Portal credentials
 
-The bot reads the portal login from `portal_username` and `portal_password`
-in the tracked `process/config.csv`, so an operator updates one file when the
-website or login changes and does not type credentials into the terminal. The
-values in the repository are the practice site's public demo credentials. A
-bot for a real portal should not commit real credentials: keep them out of
-version control, or supply them through the environment as described next.
+Portal credentials are stored in a root `.env` file, which is ignored by Git.
+To configure or update them, double-click `Bot_Credentials.bat` after setup.
+The manager pre-fills saved values, masks the password by default, and lets
+you show or copy either field before saving. `.env.example` documents the
+required key names without containing credentials.
+The file is plaintext, not encrypted. Saving uses a Git-ignored temporary file
+in the same directory; an interruption may leave one behind, so protect and
+remove any leftover `.env.*.tmp` files.
 
-An execution platform or secret manager can supply the login instead by
-setting both `PORTAL_USERNAME` and `PORTAL_PASSWORD` before the run. A complete
-pair from the environment takes precedence over the file. If only one of the
-two is set, or neither is set and the file lacks a username or password, the
-run stops before opening a browser with an error that names what is missing.
-The error never contains the password, and Browser Library's secret-input
-keyword keeps the password out of the Robot log.
+The bot reads both `PORTAL_USERNAME` and `PORTAL_PASSWORD` from `.env`. An
+execution platform or secret manager may instead supply both variables in the
+process environment; a complete process pair takes precedence over `.env`.
+If only one process variable is supplied, or either value is empty, the bot
+stops rather than combining sources. Configure both environment values, or
+remove the partial override and use the credential manager. If the pair is
+missing from both sources, the bot stops before opening a browser and directs
+you to `Bot_Credentials.bat`; automation does not open a GUI automatically.
+The error never contains credential values, and Browser Library's secret-input
+keyword keeps them out of the Robot log.
 
 Python callers can import `load_settings` from `py_reframework.config` and
 use the returned `Settings` object. For Python commands outside pytest, make
@@ -124,7 +129,7 @@ $env:PLAYWRIGHT_BROWSERS_PATH = (Join-Path (Get-Location) '.venv\ms-playwright')
     code\robot\tasks\process_transactions.robot
 ```
 
-The portal login comes from `process/config.csv`; see
+The portal login comes from `.env`; see
 [Portal credentials](#portal-credentials). By default, the
 browser is visible so you can watch it work. To hide the browser window, add
 `--variable HEADLESS:True` before the task path. In this headless mode, the
@@ -136,7 +141,8 @@ interaction or keep the browser open at the end. This is for observation, not
 reliability: readiness checks and timeouts still apply. The preset values are
 project choices, not industry standards.
 
-A simple launcher is being considered for the future; it is not implemented.
+`Bot_Credentials.bat` opens the credential manager only; a launcher for
+running the automation itself is not implemented.
 
 The batch logs in and opens Banking during initialization. For each eligible
 row, it enters the dates, clicks Apply Range, checks the visible Selected

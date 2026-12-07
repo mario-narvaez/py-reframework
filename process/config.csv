@@ -1,7 +1,5 @@
 setting,value
 portal_url,https://hash-chandra.github.io/demowebapp/
-portal_username,admin
-portal_password,admin123
 input_csv,input/transactions.csv
 output_dir,output/runs
 max_retries,1

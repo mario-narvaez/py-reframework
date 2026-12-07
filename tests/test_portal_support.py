@@ -5,7 +5,14 @@ from pathlib import Path
 
 import pytest
 
+import dotenv.main
 from py_reframework.exceptions import BusinessRuleError, ConfigurationError, SystemFailure
+from py_reframework import portal_support
+from py_reframework.credential_store import (
+    read_portal_credentials,
+    resolve_portal_credentials,
+    save_portal_credentials,
+)
 from py_reframework.portal_support import (
     load_portal_credentials,
     prepare_statement_request,
@@ -19,8 +26,6 @@ def config_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path.write_text(
         "setting,value\n"
         "portal_url,https://example.com/\n"
-        "portal_username,\n"
-        "portal_password,\n"
         "input_csv,input.csv\n"
         "output_dir,output\n"
         "max_retries,2\n"
@@ -73,50 +78,173 @@ def test_missing_credentials_fail_before_creating_output(
     assert not (config_path.parent / "output").exists()
 
 
-def set_config_credentials(config_path: Path, username: str, password: str) -> None:
-    content = config_path.read_text(encoding="utf-8")
-    content = content.replace("portal_username,\n", f"portal_username,{username}\n")
-    content = content.replace("portal_password,\n", f"portal_password,{password}\n")
-    config_path.write_text(content, encoding="utf-8")
-
-
-def test_credentials_come_from_the_settings_when_the_environment_has_none(
-    config_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_credentials_come_from_dotenv_when_the_environment_has_none(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.delenv("PORTAL_USERNAME")
     monkeypatch.delenv("PORTAL_PASSWORD")
-    set_config_credentials(config_path, "csv-user", "csv-password")
-    prepare_statement_request(str(config_path), "2025-01-01", "2025-01-31")
-    assert os.environ["PORTAL_USERNAME"] == "csv-user"
-    assert os.environ["PORTAL_PASSWORD"] == "csv-password"
+    dotenv_path = tmp_path / ".env"
+    save_portal_credentials(dotenv_path, "dotenv-user", 'pass #$ "quoted"')
+    monkeypatch.setattr(portal_support, "DOTENV_PATH", dotenv_path)
+    load_portal_credentials()
+    assert os.environ["PORTAL_USERNAME"] == "dotenv-user"
+    assert os.environ["PORTAL_PASSWORD"] == 'pass #$ "quoted"'
 
 
-def test_a_complete_environment_pair_takes_precedence(config_path: Path) -> None:
-    set_config_credentials(config_path, "csv-user", "csv-password")
-    load_portal_credentials(str(config_path))
+def test_a_complete_environment_pair_takes_precedence(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    dotenv_path = tmp_path / ".env"
+    save_portal_credentials(dotenv_path, "dotenv-user", "dotenv-password")
+    monkeypatch.setattr(portal_support, "DOTENV_PATH", dotenv_path)
+    load_portal_credentials()
     assert os.environ["PORTAL_USERNAME"] == "demo-user"
     assert os.environ["PORTAL_PASSWORD"] == "demo-password"
 
 
-def test_an_incomplete_environment_pair_is_not_completed_from_the_settings(
-    config_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_an_incomplete_environment_pair_is_not_completed_from_dotenv(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    set_config_credentials(config_path, "csv-user", "csv-password")
+    dotenv_path = tmp_path / ".env"
+    save_portal_credentials(dotenv_path, "dotenv-user", "dotenv-password")
+    monkeypatch.setattr(portal_support, "DOTENV_PATH", dotenv_path)
     monkeypatch.setenv("PORTAL_USERNAME", "   ")
-    with pytest.raises(ConfigurationError, match="PORTAL_USERNAME is missing"):
-        load_portal_credentials(str(config_path))
+    monkeypatch.delenv("PORTAL_PASSWORD")
+    with pytest.raises(
+        ConfigurationError, match="PORTAL_USERNAME, PORTAL_PASSWORD is missing or empty"
+    ):
+        load_portal_credentials()
 
 
 def test_credentials_missing_everywhere_fail_before_creating_output(
-    config_path: Path, monkeypatch: pytest.MonkeyPatch
+    config_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.delenv("PORTAL_USERNAME")
     monkeypatch.delenv("PORTAL_PASSWORD")
-    set_config_credentials(config_path, "csv-user", "")
-    with pytest.raises(ConfigurationError, match="credentials are missing") as failure:
+    monkeypatch.setattr(portal_support, "DOTENV_PATH", tmp_path / ".env")
+    with pytest.raises(ConfigurationError, match="Bot_Credentials.bat") as failure:
         prepare_statement_request(str(config_path), "2025-01-01", "2025-01-31")
-    assert "csv-user" not in str(failure.value)
+    assert "demo-password" not in str(failure.value)
     assert not (config_path.parent / "output").exists()
+
+
+def test_saving_dotenv_credentials_preserves_other_values_and_special_characters(
+    tmp_path: Path,
+) -> None:
+    dotenv_path = tmp_path / ".env"
+    dotenv_path.write_text("OTHER_SETTING=keep-me\n", encoding="utf-8")
+    username = 'user = "demo"'
+    password = 'pass #$="quoted"\\tail${PATH}'
+
+    save_portal_credentials(dotenv_path, username, password)
+
+    assert read_portal_credentials(dotenv_path) == (username, password)
+    assert "OTHER_SETTING=keep-me" in dotenv_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        r"two\\backslashes",
+        r"end\\",
+        "a\\'b\\\\c",
+        'quoted "value" \nnext\rline ${PATH}',
+        " padded password ",
+    ],
+)
+def test_saved_credentials_round_trip_exactly(tmp_path: Path, password: str) -> None:
+    dotenv_path = tmp_path / ".env"
+    save_portal_credentials(dotenv_path, "user", password)
+
+    assert read_portal_credentials(dotenv_path) == ("user", password)
+
+
+def test_repeated_credential_load_preserves_whitespace(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("PORTAL_USERNAME", raising=False)
+    monkeypatch.delenv("PORTAL_PASSWORD", raising=False)
+    dotenv_path = tmp_path / ".env"
+    save_portal_credentials(dotenv_path, " user ", " password ")
+    monkeypatch.setattr(portal_support, "DOTENV_PATH", dotenv_path)
+
+    load_portal_credentials()
+    load_portal_credentials()
+
+    assert os.environ["PORTAL_USERNAME"] == " user "
+    assert os.environ["PORTAL_PASSWORD"] == " password "
+
+
+def test_environment_credentials_preserve_surrounding_whitespace(tmp_path: Path) -> None:
+    credentials = resolve_portal_credentials(
+        tmp_path / ".env",
+        {"PORTAL_USERNAME": " user ", "PORTAL_PASSWORD": " password "},
+    )
+    assert credentials == (" user ", " password ")
+
+
+def test_save_replaces_duplicate_credentials_and_preserves_other_entries(tmp_path: Path) -> None:
+    dotenv_path = tmp_path / ".env"
+    dotenv_path.write_text(
+        "# comment\nPORTAL_USERNAME=old\nOTHER=keep\n"
+        "export PORTAL_USERNAME=duplicate\nPORTAL_PASSWORD=old\nLAST=keep",
+        encoding="utf-8",
+    )
+    save_portal_credentials(dotenv_path, "new-user", "new-password")
+
+    text = dotenv_path.read_text(encoding="utf-8")
+    assert "# comment\nOTHER=keep\nLAST=keep\n" in text
+    assert text.count("PORTAL_USERNAME=") == 1
+    assert read_portal_credentials(dotenv_path) == ("new-user", "new-password")
+
+
+def test_save_rejects_malformed_dotenv_without_modifying_it(tmp_path: Path) -> None:
+    dotenv_path = tmp_path / ".env"
+    original = "OTHER='unterminated\n"
+    dotenv_path.write_text(original, encoding="utf-8")
+
+    with pytest.raises(ConfigurationError, match="invalid entry"):
+        save_portal_credentials(dotenv_path, "user", "password")
+
+    assert dotenv_path.read_text(encoding="utf-8") == original
+    assert list(tmp_path.iterdir()) == [dotenv_path]
+
+
+def test_save_does_not_use_dotenv_writer_temporary_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dotenv_path = tmp_path / ".env"
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+
+    def fail_move(*_args: object, **_kwargs: object) -> None:
+        raise OSError("simulated temporary file move failure")
+
+    monkeypatch.setattr(dotenv.main.shutil, "move", fail_move)
+    save_portal_credentials(dotenv_path, "synthetic-user", "synthetic-password")
+
+    assert read_portal_credentials(dotenv_path) == ("synthetic-user", "synthetic-password")
+    assert list(tmp_path.iterdir()) == [dotenv_path]
+
+
+def test_failed_save_preserves_original_and_removes_temporary_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dotenv_path = tmp_path / ".env"
+    dotenv_path.write_text("OTHER=keep\n", encoding="utf-8")
+
+    def fail_replace(
+        source: str | os.PathLike[str], _destination: str | os.PathLike[str]
+    ) -> None:
+        assert Path(source).name.startswith(".env.")
+        assert Path(source).name.endswith(".tmp")
+        raise OSError("simulated replacement failure")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    with pytest.raises(ConfigurationError, match="Cannot save"):
+        save_portal_credentials(dotenv_path, "synthetic-user", "synthetic-password")
+
+    assert dotenv_path.read_text(encoding="utf-8") == "OTHER=keep\n"
+    assert list(tmp_path.iterdir()) == [dotenv_path]
 
 
 def test_verify_statement_content_and_wrong_dates(tmp_path: Path) -> None:

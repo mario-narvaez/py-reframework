@@ -126,7 +126,7 @@ Ensure Portal Session
     IF    $state["session_ready"]
         RETURN    ${None}
     END
-    Load Portal Credentials    ${CONFIG_FILE}
+    Load Portal Credentials
     ${http_status}=    Open Demo Portal    ${batch}[portal_url]    ${batch}[demo_delay_seconds]
     IF    $http_status in (502, 503, 504)
         Capture Failure Evidence
