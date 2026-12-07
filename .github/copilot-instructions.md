@@ -54,13 +54,13 @@ structured data for consolidation.
   appropriate. Keep configuration centralized and validate required settings,
   types, and paths. Avoid hardcoding environment-specific URLs, credentials,
   and operational settings in automation logic.
-- Operator settings, including portal credentials, live in the tracked
-  `process/config.csv`, which holds only the practice site's public demo
-  values. A bot for a real portal must not commit real credentials. A complete
-  `PORTAL_USERNAME` and `PORTAL_PASSWORD` pair in the environment takes
-  precedence, so an execution platform or secret manager can supply
-  credentials; an incomplete pair must fail clearly. Never print credentials
-  in logs, reports, or error messages.
+- Non-secret operator settings live in the tracked `process/config.csv`.
+  Portal credentials live in the ignored root `.env` and can be edited with
+  `Bot_Credentials.bat`; `.env.example` must not contain credentials. A
+  complete `PORTAL_USERNAME` and `PORTAL_PASSWORD` pair in the environment
+  takes precedence over `.env`, while an incomplete pair must fail clearly
+  rather than being combined with `.env`. Never print credentials in logs,
+  reports, or error messages.
 - Excel output is optional, not a v1 requirement. Add pandas or openpyxl only
   when the implemented work needs them.
 

@@ -65,7 +65,7 @@ sequenceDiagram
    a Python exception class.
 4. **`Initialize Portal Session`** calls `Ensure Portal Session`, which:
    - runs `Load Portal Credentials` so the login is resolved from the
-     environment or from `config.csv` before any browser opens;
+     environment or root `.env` before any browser opens;
    - opens Chromium and the portal URL and reads the HTTP status. A 502, 503,
      or 504 closes the browser and counts as a temporary failure, which
      initialization retries after `retry_delay_seconds`, up to `max_retries`
@@ -190,11 +190,13 @@ configuration remain at the repository root.
 | Overview | [README.md](../README.md) | Project introduction, diagrams, and scope. |
 | Guides | [Architecture](architecture.md), [setup and operation](setup-and-operation.md), [adaptation guide](adaptation-guide.md), [business use cases](use-cases.md) | Design, execution, adaptation, and business context. |
 | Sample run output | [process/output/](../process/output/) | One committed run: results CSV, downloaded statements, Robot reports. |
-| Operator settings | [process/config.csv](../process/config.csv) | Runtime settings and portal credentials. |
+| Operator settings | [process/config.csv](../process/config.csv) | Non-secret runtime settings. |
+| Portal credentials | [.env.example](../.env.example), [Bot_Credentials.bat](../Bot_Credentials.bat) | Credential key template and Windows manager launcher; the real root `.env` is local and ignored by Git. |
 | Sample input | [process/input/transactions.csv](../process/input/transactions.csv) | Example date ranges, including two deliberately invalid rows. |
 | Robot orchestration | [code/robot/tasks/process_transactions.robot](../code/robot/tasks/process_transactions.robot), [code/robot/tasks/download_statement.robot](../code/robot/tasks/download_statement.robot) | Batch and individual-statement tasks. |
 | Portal actions | [code/robot/resources/demo_portal.resource](../code/robot/resources/demo_portal.resource) | Demo selectors, navigation, download, screenshots, and cleanup. |
 | Python configuration | [code/python/py_reframework/config.py](../code/python/py_reframework/config.py) | Settings parsing, validation, and path resolution. |
+| Python credential handling | [code/python/py_reframework/credential_store.py](../code/python/py_reframework/credential_store.py), [code/python/py_reframework/credential_manager.py](../code/python/py_reframework/credential_manager.py) | Credential loading/saving and the Tkinter manager. |
 | Python transaction handling | [code/python/py_reframework/transactions.py](../code/python/py_reframework/transactions.py) | CSV input, row outcomes, and results reporting. |
 | Python portal support | [code/python/py_reframework/portal_support.py](../code/python/py_reframework/portal_support.py) | Date validation, credential resolution, paths, and content verification. |
 | Python failure types | [code/python/py_reframework/exceptions.py](../code/python/py_reframework/exceptions.py) | Business and system exception categories. |

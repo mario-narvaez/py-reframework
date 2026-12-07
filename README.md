@@ -93,7 +93,8 @@ automatically supplied by Robot Framework. The pieces have distinct roles:
 ```mermaid
 flowchart LR
     Input["Input CSV<br/>date ranges"] --> Python["Python libraries<br/>settings, validation,<br/>file checks, results"]
-    Settings["Settings CSV<br/>options and portal credentials"] --> Python
+    Settings["Settings CSV<br/>non-secret settings"] --> Python
+    Credentials["Local .env<br/>portal credentials"] --> Python
     Python -->|"Secret input"| Portal
     Robot["Robot batch task<br/>lifecycle, loop,<br/>recovery decisions"] -->|"Calls"| Python
     Python -->|"Data and validation results"| Robot
@@ -112,7 +113,8 @@ flowchart LR
 | **Portal resource** | Keeps the demo site's navigation, selectors, and browser actions in [one place](code/robot/resources/demo_portal.resource), separate from transaction logic. |
 | **Browser Library** | Controls Chromium through Playwright so the bot can interact with the website and download files. |
 | **Python libraries** | Load and validate settings and CSV rows, check downloaded content, and write results. They return data and error information to the Robot task. |
-| **CSV files** | Supply the input, the operator's settings (including portal credentials), and store the results. An execution platform can supply credentials through environment variables instead. |
+| **CSV files** | Supply the input, non-secret operator settings, and store the results. |
+| **Credentials** | The ignored root `.env` stores the portal login; a complete `PORTAL_USERNAME` / `PORTAL_PASSWORD` environment pair takes precedence. |
 
 This separation makes it easier to follow and adapt the pattern, but a new
 process still needs its own requirements, actions, validation, and tests.
@@ -142,16 +144,16 @@ retry, stop, and partial-run rules.
   simulated sign-in; its Banking page does not actually require login.
 - Use only the site's public demo credentials and fictional sample data.
   Do not enter real passwords or personal information.
-- Portal credentials live in the tracked `process/config.csv`. The values in
-  this repository are the practice site's public demo credentials; a bot for a
-  real portal should not commit real ones. The bot does not print the
-  password in its logs.
+- Portal credentials are stored in the ignored root `.env` and can be edited
+  with [Bot_Credentials.bat](Bot_Credentials.bat). Do not commit real
+  credentials. The bot does not print the password in its logs.
 - Treat reports, screenshots, and downloaded files as potentially
   sensitive; the results CSV includes full local download paths.
 - An interrupted batch cannot resume automatically. Rerunning can download
   an item again, even if an earlier run succeeded.
 - The bot starts from PowerShell and shows the browser by default. It also
-  supports headless mode; a simple launcher is not implemented.
+  supports headless mode. The credential manager has a Windows launcher; a
+  one-click launcher for running the bot is not implemented.
 
 ## Getting started and exploring further
 
