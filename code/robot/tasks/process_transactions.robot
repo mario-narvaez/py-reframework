@@ -8,6 +8,7 @@ Task Teardown    Finish Batch
 
 *** Variables ***
 ${CONFIG_FILE}        ${CURDIR}${/}..${/}..${/}..${/}process${/}config.csv
+${RUN_DIR}            ${None}
 ${HEADLESS}           ${False}
 ${BROWSER_OPEN}       ${False}
 ${RUN_STATE}          ${None}
@@ -22,7 +23,7 @@ Process Statement Transactions
     ...    system_failures=${0}
     ...    consecutive_failures=${0}
     Set Test Variable    ${RUN_STATE}    ${state}
-    ${batch}=    Initialize Batch    ${CONFIG_FILE}
+    ${batch}=    Initialize Batch    ${CONFIG_FILE}    ${RUN_DIR}
     Log    Results CSV: ${batch}[results_path]    console=${True}
     Initialize Portal Session    ${batch}    ${state}
     FOR    ${transaction}    IN    @{batch}[transactions]
@@ -32,6 +33,75 @@ Process Statement Transactions
     Fail If Batch Has Failures    ${state}
 
 *** Keywords ***
+Begin Transaction Suite
+    [Arguments]    ${batch}
+    ${state}=    Create Dictionary
+    ...    session_ready=${False}
+    ...    successes=${0}
+    ...    business_failures=${0}
+    ...    system_failures=${0}
+    ...    consecutive_failures=${0}
+    ...    skipped=${0}
+    ...    stop_reason=${EMPTY}
+    ...    initialization_failed=${False}
+    Set Suite Variable    ${RUN_STATE}    ${state}
+    Set Suite Variable    ${BATCH}    ${batch}
+    Log    Results CSV: ${batch}[results_path]    console=${True}
+    TRY
+        Initialize Portal Session    ${batch}    ${state}
+    EXCEPT    AS    ${error}
+        IF    ${BROWSER_OPEN}
+            Capture Failure Evidence
+        ELSE
+            Log    No browser screenshot is available for the initialization failure.    WARN
+        END
+        Set To Dictionary    ${batch}    initialization_failed=${True}
+        Set To Dictionary    ${state}    stop_reason=Initialization failed: ${error}    initialization_failed=${True}
+        Log    Initialization failed: ${error}    WARN    console=${True}
+    END
+
+Process One Transaction
+    [Arguments]    ${index}
+    ${transaction}=    Get From List    ${BATCH}[transactions]    ${index}
+    IF    $RUN_STATE["stop_reason"]
+        Record Transaction Result    ${BATCH}    ${transaction}    skipped
+        ...    error=${RUN_STATE}[stop_reason]    attempts=${0}
+        ${count}=    Evaluate    $RUN_STATE["skipped"] + 1
+        Set To Dictionary    ${RUN_STATE}    skipped=${count}
+        Skip    ${RUN_STATE}[stop_reason]
+    END
+    ${previous_business}=    Set Variable    ${RUN_STATE}[business_failures]
+    ${previous_system}=    Set Variable    ${RUN_STATE}[system_failures]
+    TRY
+        Process Transaction With Recovery    ${BATCH}    ${transaction}    ${RUN_STATE}
+    EXCEPT    AS    ${error}
+        Set To Dictionary    ${RUN_STATE}    stop_reason=Run stopped after a non-retryable failure: ${error}
+        Fail    ${error}
+    END
+    IF    ${RUN_STATE}[consecutive_failures] >= ${OUTAGE_THRESHOLD}
+        Set To Dictionary    ${RUN_STATE}    stop_reason=Stopped after ${OUTAGE_THRESHOLD} consecutive system failures.
+        Log    ${RUN_STATE}[stop_reason]    console=${True}
+    END
+    IF    ${RUN_STATE}[business_failures] > ${previous_business}
+        IF    $transaction["error"]
+            Log    No relevant browser screenshot is available for input validation.    WARN
+        END
+        Fail    Business failure; see results CSV.
+    END
+    IF    ${RUN_STATE}[system_failures] > ${previous_system}
+        Fail    System failure; see results CSV.
+    END
+
+Finish Transaction Suite
+    Log    Summary: ${RUN_STATE}[successes] succeeded, ${RUN_STATE}[business_failures] business failures, ${RUN_STATE}[system_failures] system failures, ${RUN_STATE}[skipped] skipped.    console=${True}
+    IF    ${BROWSER_OPEN}
+        Close Browser    ALL
+        Set Suite Variable    ${BROWSER_OPEN}    ${False}
+    END
+    IF    ${RUN_STATE}[initialization_failed]
+        Fail    ${RUN_STATE}[stop_reason]
+    END
+
 Process Transaction With Recovery
     [Arguments]    ${batch}    ${transaction}    ${state}
     IF    $transaction["error"]
@@ -57,6 +127,8 @@ Process Transaction With Recovery
         EXCEPT
             IF    ${BROWSER_OPEN}
                 Capture Failure Evidence
+            ELSE
+                Log    No browser screenshot is available for this failure.    WARN
             END
             ${result}=    Create Dictionary
             ...    status=system_failure

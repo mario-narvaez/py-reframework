@@ -48,7 +48,7 @@ below point into `process/`.
 | --- | --- | --- |
 | `portal_url` | Initial portal page. | HTTP(S) URL without credentials or a fragment. |
 | `input_csv` | Transaction input file. | `input/transactions.csv` |
-| `output_dir` | Parent directory for run folders. | `output/runs` |
+| `output_dir` | Parent directory for run folders. | `output` |
 | `max_retries` | Additional attempts after the first. | 0-10; sample: 1. |
 | `retry_delay_seconds` | Wait before a retry. | 0-300 seconds; sample: 5. |
 | `download_timeout_seconds` | Download wait limit. | 1-300 seconds; sample: 30. |
@@ -59,9 +59,10 @@ below point into `process/`.
 
 The configuration loader validates the settings format, URL, paths, and
 integer ranges. It resolves paths but does not check input existence or create
-directories. Batch initialization reads and validates the input, then creates
-the output directory and report. Retry settings apply only to the batch's
-identified temporary errors described below. Demo delays must be ordered
+directories. The run command creates a run folder before Robot starts; batch
+initialization then reads and validates the input and creates the results CSV.
+Retry settings apply only to the batch's identified temporary errors described
+below. Demo delays must be ordered
 short <= medium <= long. Every setting row must be present; custom settings
 files from an earlier version need the demo rows but should remove any
 `portal_username` or `portal_password` rows.
@@ -125,14 +126,13 @@ are rejected before browser interaction.
 ```powershell
 $env:PYTHONPATH = (Join-Path (Get-Location) 'code\python')
 $env:PLAYWRIGHT_BROWSERS_PATH = (Join-Path (Get-Location) '.venv\ms-playwright')
-.\.venv\Scripts\python.exe -m robot --outputdir process\output\reports\robot `
-    code\robot\tasks\process_transactions.robot
+.\.venv\Scripts\python.exe -m py_reframework.run
 ```
 
 The portal login comes from `.env`; see
 [Portal credentials](#portal-credentials). By default, the
 browser is visible so you can watch it work. To hide the browser window, add
-`--variable HEADLESS:True` before the task path. In this headless mode, the
+`--headless` to the command. In this headless mode, the
 browser still operates the website, downloads statements, and records results.
 A visible browser uses the configured demo pacing preset;
 headless runs have no added demo pacing. Browser Library's `slowMo` slows
@@ -159,9 +159,10 @@ date and time, for example `2026-11-20_13-51-54`. Runs started in the same
 second receive suffixes such as `-02` to prevent overwriting.
 
 The batch places `results.csv` in the run folder and numbers downloads in its
-`downloads/` subfolder, for example `statement-001.txt` and
-`statement-002.txt`. The statement contains the requested dates and
-placeholder text, not actual transaction records.
+`downloads` subfolder,
+for example `statement-001.txt` and `statement-002.txt`. The statement
+contains the requested dates and placeholder text, not actual transaction
+records.
 
 With the sample settings, a batch looks like this:
 
@@ -169,26 +170,28 @@ With the sample settings, a batch looks like this:
 process/
   input/transactions.csv
   output/
-    runs/2026-11-20_13-51-54/
+    2026-11-20_13-51-54/
       results.csv
       downloads/
         statement-001.txt
         statement-002.txt
-    reports/robot/
       log.html
       report.html
       output.xml
+      playwright-log.txt
+      failure-screenshot-1.png  # when captured
 ```
 
-The console shows the actual `results.csv` path. Existing files in the former
-`output/` directory are not automatically moved or deleted.
+The console shows the run folder and the actual `results.csv` path. Existing
+output under the former `output/runs/` and `output/reports/` paths is not
+automatically moved or deleted.
 
 The run's `results.csv` is a secondary tracking report:
 
 | Column | Meaning |
 | --- | --- |
 | `transaction_id`, `start_date`, `end_date` | The input row. |
-| `status` | `success`, `business_failure`, or `system_failure`. |
+| `status` | `success`, `business_failure`, `system_failure`, or `skipped`. |
 | `attempts` | Processing attempts; rows rejected before browser interaction have zero. |
 | `download_path` | Full path for success; empty for a recorded failure. |
 | `error` | Error description for a recorded failure. |
@@ -197,11 +200,14 @@ To reduce spreadsheet formula risks, values beginning with `=`, `+`, `-`,
 or `@`, including after whitespace, are prefixed with an apostrophe in the
 report. Treat CSV files as untrusted when opening them in spreadsheet software.
 
-Robot writes `output.xml`, `log.html`, and `report.html` to
-`process/output/reports/robot/` for the command above. Inspect `log.html`
-for execution details and failure information. A later run using the same
-Robot output directory can overwrite those reports; run folders and downloaded
-files are unique.
+Robot writes `output.xml`, `log.html`, and `report.html` in the same run
+folder as the results and downloaded statements. Inspect `log.html` for
+execution details and failure information. Each input row is a separate Robot
+task named with its row number and transaction ID. Each run has its own reports.
+Use `--config <path>` to choose another settings file; its `output_dir`
+determines the parent folder. Calling Robot directly rather than using
+`py_reframework.run` uses the legacy batch task and does not provide per-item
+Robot tasks or coordinate the report and run folders.
 
 ### Failures, retries, and partial runs
 
@@ -209,7 +215,7 @@ files are unique.
   `business_failure` before browser interaction. Missing dates are entered
   on the website and recorded as a business failure when Apply Range is
   disabled. Business failures are not retried. Processing continues, but the
-  task ultimately returns a nonzero exit code if any row fails.
+  run returns a nonzero exit code if any row fails.
 - When the initial portal page returns HTTP 502, 503, or 504, the bot closes
   the browser, waits for the configured delay, and retries up to
   `max_retries` times in a fresh browser session. Other errors, including
@@ -230,14 +236,23 @@ files are unique.
   failure. Previously downloaded files and a partial report can remain,
   including a download that failed verification. Inspect them before
   rerunning.
+- When a run stops and the input was loaded, remaining items are marked
+  `skipped` in Robot and the CSV, with zero attempts and the stop reason.
+  If results cannot be written, the run reports the write failure instead.
+- The run command must load settings and create the output folder before Robot
+  starts. If either step fails, it reports the error in the console and cannot
+  create a Robot report. Later initialization failures are recorded in the
+  run's Robot reports when Robot can write them.
 
 New run folders prevent overwriting earlier output, but rerunning can
 download the same items again. There is no durable restart, cross-run
 deduplication, or multi-worker queue.
 
-Browser Library is configured to take screenshots on its keyword failures;
-the task also attempts a screenshot on other failures if a browser is open.
-Capture can fail, so do not assume every failure has a screenshot. Reports,
+Browser Library is configured to take screenshots on its keyword failures.
+Missing-date failures are captured before clearing the fields; other failures
+are captured when relevant browser evidence is available. Input validation
+failures have no relevant browser screenshot. Capture can fail, so do not
+assume every failure has a screenshot. Reports,
 screenshots, and downloaded files can contain sensitive information. Browser's
 secret-input keyword avoids logging credentials during entry, but debug logs
 and screenshots still require care.
@@ -249,17 +264,17 @@ After setup, the single-statement task uses the same settings and login:
 ```powershell
 $env:PYTHONPATH = (Join-Path (Get-Location) 'code\python')
 $env:PLAYWRIGHT_BROWSERS_PATH = (Join-Path (Get-Location) '.venv\ms-playwright')
-.\.venv\Scripts\python.exe -m robot --outputdir process\output\reports\robot `
-    --variable START_DATE:2025-01-01 --variable END_DATE:2025-01-31 `
-    code\robot\tasks\download_statement.robot
+.\.venv\Scripts\python.exe -m py_reframework.run --task single `
+    --start-date 2025-01-01 --end-date 2025-01-31
 ```
 
 Replace the dates with a valid `YYYY-MM-DD` range. The browser is visible by
-default; add `--variable HEADLESS:True` before the task path to hide it. The
-statement is saved as `downloads/statement-001.txt` inside a dated run folder
-under the configured output directory. This task does not create a results CSV;
-inspect `log.html` for its path and execution details. The task returns a
-nonzero exit code on failure. It does not retry automatically.
+default; add `--headless` to hide it. The statement and Robot reports are
+saved in the same dated run folder under the configured output directory, with
+the statement in its `downloads` subfolder.
+This task does not create a results CSV; inspect `log.html` for execution
+details. The task returns a nonzero exit code on failure. It does not retry
+automatically.
 
 ## Run tests
 

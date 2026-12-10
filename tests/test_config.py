@@ -51,7 +51,7 @@ def test_repository_settings_load() -> None:
     assert settings.portal_url == "https://hash-chandra.github.io/demowebapp/"
     assert settings.input_csv == path.parent / "input" / "transactions.csv"
     assert settings.input_csv.is_file()
-    assert settings.output_dir == path.parent / "output" / "runs"
+    assert settings.output_dir == path.parent / "output"
     assert settings.max_retries == 1
     assert settings.retry_delay_seconds == 5
 

@@ -61,29 +61,43 @@ def create_run_directory(output_dir: Path) -> Path:
 
 
 def reserve_statement_path(run_dir: Path, number: int) -> str:
-    downloads_dir = run_dir / "downloads"
     try:
-        downloads_dir.mkdir(parents=True, exist_ok=True)
-        path = downloads_dir / f"statement-{number:03d}.txt"
+        downloads = run_dir / "downloads"
+        downloads.mkdir(parents=True, exist_ok=True)
+        path = downloads / f"statement-{number:03d}.txt"
         if path.exists():
             raise SystemFailure(f"Statement path already exists: {path}")
     except OSError as error:
-        raise SystemFailure(f"Cannot create download directory: {downloads_dir}") from error
+        raise SystemFailure(f"Cannot access run directory: {run_dir}") from error
     return str(path)
 
 
+def select_run_directory(output_dir: Path, run_dir: str | None) -> Path:
+    if run_dir is None:
+        return create_run_directory(output_dir)
+    try:
+        path = Path(run_dir).resolve()
+        if path.parent != output_dir or not path.is_dir():
+            raise SystemFailure("Run directory must already exist inside the configured output directory")
+        return path
+    except (OSError, RuntimeError, ValueError) as error:
+        raise SystemFailure("Invalid run directory") from error
+
+
 @keyword
-def prepare_statement_request(config_path: str, start_date: str, end_date: str) -> dict:
+def prepare_statement_request(
+    config_path: str, start_date: str, end_date: str, run_dir: str | None = None
+) -> dict:
     """Validate the request and reserve a unique folder for its download."""
     settings = load_settings(config_path)
     start, end = validate_date_range(start_date, end_date)
     _publish_portal_credentials()
-    run_dir = create_run_directory(settings.output_dir)
+    run_path = select_run_directory(settings.output_dir, run_dir)
     return {
         "portal_url": settings.portal_url,
         "start_date": start,
         "end_date": end,
-        "download_path": reserve_statement_path(run_dir, 1),
+        "download_path": reserve_statement_path(run_path, 1),
         "download_timeout_seconds": settings.download_timeout_seconds,
         "demo_delay_seconds": settings.demo_delay_seconds,
     }

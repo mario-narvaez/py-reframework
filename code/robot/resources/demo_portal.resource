@@ -1,5 +1,5 @@
 *** Settings ***
-Library    Browser    run_on_failure=Take Screenshot
+Library    Browser    run_on_failure=Capture Failure Evidence
 
 *** Variables ***
 ${LOGIN_LINK}      css=nav >> role=link[name="Login"]
@@ -48,6 +48,7 @@ Apply Demo Date Range
         IF    'disabled' not in $states
             Fail    Apply Range is unexpectedly enabled for an incomplete date range.
         END
+        Capture Failure Evidence
         Clear Demo Dates
         RETURN    ${False}
     END
@@ -81,4 +82,4 @@ Finish Browser Session
     END
 
 Capture Failure Evidence
-    Run Keyword And Warn On Failure    Take Screenshot
+    Run Keyword And Warn On Failure    Take Screenshot    ${OUTPUT DIR}${/}failure-screenshot-{index}

@@ -236,6 +236,280 @@ def run_batch(
     return result, read_results(tmp_path)
 
 
+def run_unified(
+    tmp_path: Path, env: dict[str, str], *options: str
+) -> subprocess.CompletedProcess:
+    command = [
+        sys.executable, "-m", "py_reframework.run",
+        "--config", str(tmp_path / "settings.csv"), "--headless", *options,
+    ]
+    return subprocess.run(
+        command, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=90
+    )
+
+
+def test_unified_batch_keeps_each_run_and_its_reports_together(
+    tmp_path: Path, portal
+) -> None:
+    _, env = prepare_batch(
+        tmp_path, portal, "one,2025-01-01,2025-01-31\n"
+    )
+    first = run_unified(tmp_path, env)
+    with (tmp_path / "process" / "input" / "transactions.csv").open(
+        "a", encoding="utf-8"
+    ) as file:
+        file.write("bad,2025-02-30,2025-03-01\n")
+    second = run_unified(tmp_path, env)
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert second.returncode != 0
+
+    runs = list((tmp_path / "process" / "output" / "runs").iterdir())
+    assert len(runs) == 2
+    statuses = []
+    for run_dir in runs:
+        assert {file.name for file in run_dir.iterdir()} >= {
+            "results.csv", "downloads", "log.html", "report.html", "output.xml"
+        }
+        assert (run_dir / "downloads" / "statement-001.txt").is_file()
+        with (run_dir / "results.csv").open(encoding="utf-8", newline="") as file:
+            statuses.append([row["status"] for row in csv.DictReader(file)])
+        assert "admin123" not in (run_dir / "output.xml").read_text(encoding="utf-8")
+    assert sorted(statuses) == [["success"], ["success", "business_failure"]]
+
+
+def test_unified_batch_reports_each_item_and_links_its_failure_evidence(
+    tmp_path: Path, portal
+) -> None:
+    _, env = prepare_batch(
+        tmp_path, portal,
+        "first,2025-01-01,2025-01-31\n"
+        "missing-end,2025-03-01,\n"
+        "missing-start,,2025-04-30\n"
+        "second,2025-05-01,2025-05-31\n"
+        "third,2025-06-01,2025-06-30\n"
+        "fourth,2025-07-01,2025-07-31\n"
+        "last,2025-08-01,2025-08-31\n",
+    )
+    result = run_unified(tmp_path, env)
+    assert result.returncode != 0
+    run_dir = next((tmp_path / "process" / "output" / "runs").iterdir())
+    root = ET.parse(run_dir / "output.xml").getroot()
+    tasks = list(root.iter("test"))
+    assert [task.get("name") for task in tasks] == [
+        "Transaction 001: first", "Transaction 002: missing-end",
+        "Transaction 003: missing-start", "Transaction 004: second",
+        "Transaction 005: third", "Transaction 006: fourth", "Transaction 007: last",
+    ]
+    assert [task.find("status").get("status") for task in tasks] == [
+        "PASS", "FAIL", "FAIL", "PASS", "PASS", "PASS", "PASS"
+    ]
+    assert [row["status"] for row in read_results(tmp_path)] == [
+        "success", "business_failure", "business_failure", "success", "success",
+        "success", "success"
+    ]
+    evidence = []
+    for task in tasks[1:3]:
+        links = [
+            link for message in task.iter("msg")
+            for link in re.findall(r'href="([^"]+\.png)"', message.text or "")
+        ]
+        assert links
+        assert (run_dir / links[0]).is_file()
+        apply = next(kw for kw in task.iter("kw") if kw.get("name") == "Apply Demo Date Range")
+        names = [kw.get("name") for kw in apply.iter("kw")]
+        assert names.index("Capture Failure Evidence") < names.index("Clear Demo Dates")
+        evidence.append(links[0])
+    assert len(set(evidence)) == 2
+    assert portal.requests == 1
+
+
+def test_unified_batch_skips_remaining_items_after_system_failure(
+    tmp_path: Path, portal
+) -> None:
+    _, env = prepare_batch(
+        tmp_path, portal,
+        "first,2025-01-01,2025-01-31\n"
+        "second,2025-01-01,2025-01-31\n",
+    )
+    portal.page = PAGE.replace("apply.disabled = !complete;", "apply.disabled = true;")
+    result = run_unified(tmp_path, env)
+    assert result.returncode != 0
+    run_dir = next((tmp_path / "process" / "output" / "runs").iterdir())
+    tasks = list(ET.parse(run_dir / "output.xml").getroot().iter("test"))
+    assert [task.find("status").get("status") for task in tasks] == ["FAIL", "SKIP"]
+    rows = read_results(tmp_path)
+    assert [row["status"] for row in rows] == ["system_failure", "skipped"]
+    assert rows[1]["attempts"] == "0"
+    assert "stopped" in rows[1]["error"]
+
+
+def test_unified_initialization_failure_skips_items_and_returns_nonzero(
+    tmp_path: Path, portal
+) -> None:
+    _, env = prepare_batch(
+        tmp_path, portal,
+        "first,2025-01-01,2025-01-31\nsecond,2025-01-01,2025-01-31\n",
+        retries=0,
+    )
+    portal.statuses = [503]
+    result = run_unified(tmp_path, env)
+    assert result.returncode != 0
+    run_dir = next((tmp_path / "process" / "output" / "runs").iterdir())
+    tasks = list(ET.parse(run_dir / "output.xml").getroot().iter("test"))
+    assert [task.find("status").get("status") for task in tasks] == ["SKIP", "SKIP"]
+    assert [row["status"] for row in read_results(tmp_path)] == ["skipped", "skipped"]
+    assert "Initialization failed" in result.stdout
+    assert "Suite teardown failed" in (run_dir / "output.xml").read_text(encoding="utf-8")
+
+
+def test_unified_batch_stops_after_three_system_failures(
+    tmp_path: Path, portal
+) -> None:
+    _, env = prepare_batch(
+        tmp_path, portal,
+        "one,2025-02-01,2025-02-28\n"
+        "two,2025-01-01,2025-01-31\n"
+        "three,2025-01-01,2025-01-31\n"
+        "unprocessed,2025-01-01,2025-01-31\n",
+        retries=0,
+    )
+    portal.statuses = [200, 503, 503]
+    result = run_unified(tmp_path, env)
+    assert result.returncode != 0
+    run_dir = next((tmp_path / "process" / "output" / "runs").iterdir())
+    tasks = list(ET.parse(run_dir / "output.xml").getroot().iter("test"))
+    assert [task.find("status").get("status") for task in tasks] == [
+        "FAIL", "FAIL", "FAIL", "SKIP"
+    ]
+    assert [row["status"] for row in read_results(tmp_path)] == [
+        "system_failure", "system_failure", "system_failure", "skipped"
+    ]
+    assert portal.requests == 3
+
+
+def test_unified_batch_treats_transaction_ids_as_data(
+    tmp_path: Path, portal
+) -> None:
+    _, env = prepare_batch(
+        tmp_path, portal,
+        "${NO_SUCH_VARIABLE},2025-01-01,2025-01-31\n"
+        "${NO_SUCH_VARIABLE},2025-01-01,2025-01-31\n",
+    )
+    result = run_unified(tmp_path, env)
+    assert result.returncode != 0
+    run_dir = next((tmp_path / "process" / "output" / "runs").iterdir())
+    tasks = list(ET.parse(run_dir / "output.xml").getroot().iter("test"))
+    assert [task.find("status").get("status") for task in tasks] == ["PASS", "FAIL"]
+    assert [row["status"] for row in read_results(tmp_path)] == ["success", "business_failure"]
+
+
+def test_unified_single_statement_shares_its_run_folder_with_reports(
+    tmp_path: Path, portal
+) -> None:
+    _, env = prepare_batch(tmp_path, portal, "")
+    result = run_unified(
+        tmp_path, env, "--task", "single",
+        "--start-date", "2025-01-01", "--end-date", "2025-01-31",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    runs = list((tmp_path / "process" / "output" / "runs").iterdir())
+    assert len(runs) == 1
+    assert {file.name for file in runs[0].iterdir()} >= {
+        "downloads", "log.html", "report.html", "output.xml"
+    }
+    assert (runs[0] / "downloads" / "statement-001.txt").is_file()
+    assert not (runs[0] / "results.csv").exists()
+
+
+def test_unified_run_keeps_reports_when_input_initialization_fails(
+    tmp_path: Path, portal
+) -> None:
+    _, env = prepare_batch(tmp_path, portal, "")
+    result = run_unified(tmp_path, env)
+    assert result.returncode != 0
+    assert portal.requests == 0
+    runs = list((tmp_path / "process" / "output" / "runs").iterdir())
+    assert len(runs) == 1
+    assert (runs[0] / "log.html").is_file()
+    assert (runs[0] / "report.html").is_file()
+    assert (runs[0] / "output.xml").is_file()
+    assert not (runs[0] / "results.csv").exists()
+    assert "Input CSV must contain at least one transaction" in result.stdout
+
+
+def test_unified_run_keeps_failure_screenshots_in_its_run_folder(
+    tmp_path: Path, portal
+) -> None:
+    _, env = prepare_batch(tmp_path, portal, "one,2025-01-01,2025-01-31\n")
+    portal.statuses = [500]
+    result = run_unified(tmp_path, env)
+    assert result.returncode != 0
+    runs = list((tmp_path / "process" / "output" / "runs").iterdir())
+    assert len(runs) == 1
+    assert list(runs[0].glob("failure-screenshot-*.png"))
+
+
+def test_unified_run_links_browser_keyword_failure_screenshot(
+    tmp_path: Path, portal
+) -> None:
+    _, env = prepare_batch(tmp_path, portal, "one,2025-01-01,2025-01-31\n", retries=0)
+    portal.page = PAGE.replace(
+        '<nav><a href="/login">Login</a></nav>',
+        '<nav><a href="/login">Login</a><a href="/other">Login</a></nav>',
+    )
+    result = run_unified(tmp_path, env)
+    assert result.returncode != 0
+    runs = list((tmp_path / "process" / "output" / "runs").iterdir())
+    assert len(runs) == 1
+    root = ET.parse(runs[0] / "output.xml").getroot()
+    captures = [
+        capture
+        for click in root.iter("kw")
+        if click.get("name") == "Click" and click.get("owner") == "Browser"
+        for capture in successful_keywords(click, "Capture Failure Evidence")
+    ]
+    links = [
+        link
+        for capture in captures
+        for message in capture.iter("msg")
+        for link in re.findall(r'href="([^"]+\.png)"', message.text or "")
+    ]
+    assert links
+    assert any(runs[0].joinpath(*link.split("/")).is_file() for link in links)
+    assert not any(path.is_dir() for path in runs[0].iterdir())
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_unified_run_reports_invalid_settings_before_robot_starts(
+    tmp_path: Path, portal, missing: bool
+) -> None:
+    _, env = prepare_batch(tmp_path, portal, "one,2025-01-01,2025-01-31\n")
+    config = tmp_path / "settings.csv"
+    if missing:
+        config.unlink()
+    else:
+        config.write_text("invalid header\n", encoding="utf-8")
+    result = run_unified(tmp_path, env)
+    assert result.returncode != 0
+    assert "Cannot start run:" in result.stderr
+    assert not (tmp_path / "process" / "output").exists()
+    assert portal.requests == 0
+
+
+def test_unified_run_reports_unusable_output_before_robot_starts(
+    tmp_path: Path, portal
+) -> None:
+    _, env = prepare_batch(tmp_path, portal, "one,2025-01-01,2025-01-31\n")
+    output_parent = tmp_path / "process" / "output"
+    output_parent.mkdir()
+    (output_parent / "runs").write_text("not a directory", encoding="utf-8")
+    result = run_unified(tmp_path, env)
+    assert result.returncode != 0
+    assert "Cannot start run: Cannot create run directory" in result.stderr
+    assert list(output_parent.iterdir()) == [output_parent / "runs"]
+    assert portal.requests == 0
+
+
 def test_batch_continues_after_business_failure_and_downloads_each_valid_row(
     tmp_path: Path, portal
 ) -> None:
@@ -251,7 +525,6 @@ def test_batch_continues_after_business_failure_and_downloads_each_valid_row(
     assert len(set(paths)) == 2
     assert [path.name for path in paths] == ["statement-001.txt", "statement-002.txt"]
     assert paths[0].parent == paths[1].parent
-    assert paths[0].parent.name == "downloads"
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}", paths[0].parent.parent.name)
     for path, row in zip(paths, (rows[0], rows[2])):
         assert f"Date Range: {row['start_date']} to {row['end_date']}" in path.read_text()
