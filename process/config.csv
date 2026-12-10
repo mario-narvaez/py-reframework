@@ -1,7 +1,7 @@
 setting,value
 portal_url,https://hash-chandra.github.io/demowebapp/
 input_csv,input/transactions.csv
-output_dir,output/runs
+output_dir,output
 max_retries,1
 retry_delay_seconds,5
 download_timeout_seconds,30

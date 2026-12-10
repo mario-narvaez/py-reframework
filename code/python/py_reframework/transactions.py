@@ -8,9 +8,9 @@ from robot.api.deco import keyword
 from .config import load_settings
 from .exceptions import BusinessRuleError, ConfigurationError, SystemFailure
 from .portal_support import (
-    create_run_directory,
     parse_date,
     reserve_statement_path,
+    select_run_directory,
     validate_date_range,
 )
 
@@ -72,13 +72,13 @@ def _safe_csv_value(value: str) -> str:
 
 
 @keyword
-def initialize_batch(config_path: str) -> dict:
+def initialize_batch(config_path: str, run_dir: str | None = None) -> dict:
     """Validate input and create a unique run folder with a results CSV."""
     settings = load_settings(config_path)
     transactions = _read_transactions(settings.input_csv)
-    run_dir = create_run_directory(settings.output_dir)
+    run_path = select_run_directory(settings.output_dir, run_dir)
     try:
-        results_path = run_dir / "results.csv"
+        results_path = run_path / "results.csv"
         with results_path.open("x", encoding="utf-8", newline="") as file:
             csv.writer(file).writerow(_RESULT_COLUMNS)
     except OSError as error:
@@ -89,7 +89,7 @@ def initialize_batch(config_path: str) -> dict:
         "demo_delay_seconds": settings.demo_delay_seconds,
         "max_retries": settings.max_retries,
         "retry_delay_seconds": settings.retry_delay_seconds,
-        "run_dir": str(run_dir),
+        "run_dir": str(run_path),
         "results_path": str(results_path),
         "transactions": transactions,
         "next_statement_number": 1,
@@ -110,7 +110,7 @@ def record_transaction_result(
     attempts: int = 1,
 ) -> None:
     """Append one completed transaction to the results CSV."""
-    if status not in {"success", "business_failure", "system_failure"}:
+    if status not in {"success", "business_failure", "system_failure", "skipped"}:
         raise ValueError(f"Invalid transaction status: {status}")
     values = [
         transaction["transaction_id"],

@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -50,8 +51,38 @@ def test_prepares_distinct_download_locations(config_path: Path) -> None:
     assert first["download_path"] != second["download_path"]
     first_path = Path(first["download_path"])
     assert first_path.name == "statement-001.txt"
-    assert first_path.parent.name == "downloads"
+    assert first_path.parent.parent.parent == config_path.parent / "output"
     assert first_path.parent.is_dir()
+
+
+def test_precreated_run_directory_must_exist_directly_under_output(tmp_path: Path) -> None:
+    output = tmp_path / "output"
+    output.mkdir()
+    existing = output / "run"
+    existing.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    assert portal_support.select_run_directory(output, str(existing)) == existing
+    for invalid in (output / "missing", outside, output):
+        with pytest.raises(SystemFailure, match="Run directory must already exist"):
+            portal_support.select_run_directory(output, str(invalid))
+
+
+def test_runs_started_in_same_second_do_not_overwrite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FixedClock:
+        @staticmethod
+        def now() -> datetime:
+            return datetime(2025, 1, 1, 12, 0, 0)
+
+    monkeypatch.setattr(portal_support, "datetime", FixedClock)
+    first = portal_support.create_run_directory(tmp_path)
+    (first / "results.csv").write_text("preserve", encoding="utf-8")
+    second = portal_support.create_run_directory(tmp_path)
+    assert first.name == "2025-01-01_12-00-00"
+    assert second.name == "2025-01-01_12-00-00-02"
+    assert (first / "results.csv").read_text(encoding="utf-8") == "preserve"
 
 
 @pytest.mark.parametrize(

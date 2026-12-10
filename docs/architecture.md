@@ -18,16 +18,20 @@ dependencies.
 
 The sample input is [process/input/transactions.csv](../process/input/transactions.csv):
 seven rows, five complete date ranges and two with one date missing. The batch
-task is [process_transactions.robot](../code/robot/tasks/process_transactions.robot).
+workflow is [process_transactions.robot](../code/robot/tasks/process_transactions.robot).
 
 ```mermaid
 sequenceDiagram
-    participant R as Robot batch task
+    participant S as Python run command
+    participant R as Robot suite and item tasks
     participant P as Python libraries
     participant B as Portal resource and Browser Library
     participant W as Practice website
 
-    R->>P: Initialize Batch with config.csv
+    S->>P: Load settings and reserve a run folder
+    S->>R: Start Robot with that output folder
+    S->>P: Initialize Batch with config.csv and run folder
+    S->>R: Generate one Robot task per row
     P-->>R: Batch data with validated rows
     R->>P: Load Portal Credentials
     R->>B: Open portal, log in, open Banking
@@ -50,13 +54,15 @@ sequenceDiagram
 
 ### 1. Initialize
 
-1. **Counters.** The task creates a small `state` dictionary: `session_ready`,
+1. **Run folder and counters.** The Python run command validates settings and
+   creates a unique folder, then starts Robot with that folder for reports and
+   task output. The suite creates a small `state` dictionary: `session_ready`,
    `successes`, `business_failures`, `system_failures`, and
    `consecutive_failures`. It is Robot's memory for the run.
 2. **`Initialize Batch`** ([`initialize_batch`](../code/python/py_reframework/transactions.py))
-   loads the settings, reads the whole input CSV, creates a dated run folder
-   such as `process/output/runs/2026-11-23_15-14-03/`, and writes the results
-   CSV header. It returns one `batch` dictionary containing the portal URL,
+   loads the settings,    reads the whole input CSV, and writes the results CSV
+   header in the reserved folder, such as `process/output/2026-11-23_15-14-03/`.
+   It returns one `batch` dictionary containing the portal URL,
    retry and timeout settings, the results path, and the list of transactions.
 3. **Each transaction** in that list is a dictionary: `transaction_id`,
    `start_date`, `end_date`, and `error`. Python fills `error` with a message
@@ -73,16 +79,20 @@ sequenceDiagram
      200-399 stops the run immediately;
    - logs in, opens Banking, and marks `session_ready`.
 
-The settings and input are validated before the run folder is created. If
-anything fails after that, the run stops and the failure is not tied to a row.
+The settings are validated before the run folder is created; input validation
+happens afterward, so Robot can record input failures in the run folder. If
+settings cannot be loaded or the run folder cannot be created, the command
+reports the error before Robot starts and there is no Robot report.
 Initialization needs a browser and credentials even if every row is invalid.
 The practice site's login is simulated, and Banking is accessible without it.
 
 ### 2. Get transaction data
 
-The task loops over the `transactions` list that was already loaded in
-step 1. There is no queue and no saved position, so an interrupted run
-starts again from the top.
+The run command's pre-run modifier creates one Robot task per row from the
+loaded list. Each task retrieves its own row by position; row numbers also
+distinguish missing or duplicate IDs in the report. Suite setup shares the
+batch and browser state. There is no queue or saved position, so an interrupted
+run starts again from the top.
 
 ### 3. Process a transaction
 
@@ -120,7 +130,7 @@ There are two ways a row ends as `business_failure`, and neither is retried:
   `attempts` set to 0 and moves on without touching the website.
 - **Rejected by the website.** In the sample, `period-invalid` has no end date.
   Python allows it, `Apply Demo Date Range` enters the start date, sees that the
-  site left Apply Range disabled, clears the fields, and returns `False`. The
+  site left Apply Range disabled, captures evidence, clears the fields, and returns `False`. The
   task records the error `Apply Range was disabled because a date was missing.`
 
 #### A system failure
@@ -137,17 +147,17 @@ There are two ways a row ends as `business_failure`, and neither is retried:
   `system_failure`, and then the run stops with a failure. It is not retried
   because it was not recognized as temporary.
 
-After every row, `Stop If Too Many System Failures` stops the run once three
-system failures happen in a row. A success resets that count, and business
-failures leave it unchanged.
+After each row, the suite marks remaining tasks skipped once three system
+failures happen in a row. A success resets that count, and business failures
+leave it unchanged. Skipped items are also written to the CSV when possible.
 
 ### 4. End
 
-When the loop finishes, `Fail If Batch Has Failures` makes the task end with a
-nonzero exit code if any row failed, so a run with recorded failures is never
-reported as a clean success. The task teardown, `Finish Batch`, always runs: it
-prints `Summary: 5 succeeded, 2 business failures, 0 system failures.` (for the
-sample) and closes the browser, even after a failure.
+Each processed item is a Robot task with its own status. Any failed item gives
+the run a nonzero exit code. The suite teardown prints `Summary: 5 succeeded,
+2 business failures, 0 system failures, 0 skipped.` (for the sample) and closes the
+browser. Initialization failures stop the run and skip the known items; the
+runner returns nonzero even when Robot counts every item as skipped.
 
 ## The Robot and Python boundary
 
@@ -155,7 +165,7 @@ Values cross the boundary as plain data, which keeps each side easy to test:
 
 | Data | Created by | Used by | Contents |
 | --- | --- | --- | --- |
-| `batch` | Python | Robot | Settings the loop needs, run and results paths, the transactions. |
+| `batch` | Python | Robot | Shared settings, run and results paths, and the transactions. |
 | `transaction` | Python | Robot | The input row plus an `error` message. |
 | `result` | Robot | Robot | `status`, `download_path`, `error`, and `http_status` when retrying. |
 | Statement check | Python | Robot | `True` or `False`; unreadable files raise a system failure. |
@@ -189,11 +199,12 @@ configuration remain at the repository root.
 | --- | --- | --- |
 | Overview | [README.md](../README.md) | Project introduction, diagrams, and scope. |
 | Guides | [Architecture](architecture.md), [setup and operation](setup-and-operation.md), [adaptation guide](adaptation-guide.md), [business use cases](use-cases.md) | Design, execution, adaptation, and business context. |
-| Sample run output | [process/output/](../process/output/) | One committed run: results CSV, downloaded statements, Robot reports. |
+| Run output | `process/output/` | Locally generated results CSV, downloaded statements, and Robot reports; not committed. |
 | Operator settings | [process/config.csv](../process/config.csv) | Non-secret runtime settings. |
 | Portal credentials | [.env.example](../.env.example), [Bot_Credentials.bat](../Bot_Credentials.bat) | Credential key template and Windows manager launcher; the real root `.env` is local and ignored by Git. |
 | Sample input | [process/input/transactions.csv](../process/input/transactions.csv) | Example date ranges, including two deliberately invalid rows. |
 | Robot orchestration | [code/robot/tasks/process_transactions.robot](../code/robot/tasks/process_transactions.robot), [code/robot/tasks/download_statement.robot](../code/robot/tasks/download_statement.robot) | Batch and individual-statement tasks. |
+| Run command | [code/python/py_reframework/run.py](../code/python/py_reframework/run.py) | Creates a unique run folder and starts Robot with that folder. |
 | Portal actions | [code/robot/resources/demo_portal.resource](../code/robot/resources/demo_portal.resource) | Demo selectors, navigation, download, screenshots, and cleanup. |
 | Python configuration | [code/python/py_reframework/config.py](../code/python/py_reframework/config.py) | Settings parsing, validation, and path resolution. |
 | Python credential handling | [code/python/py_reframework/credential_store.py](../code/python/py_reframework/credential_store.py), [code/python/py_reframework/credential_manager.py](../code/python/py_reframework/credential_manager.py) | Credential loading/saving and the Tkinter manager. |

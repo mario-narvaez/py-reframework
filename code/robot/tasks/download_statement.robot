@@ -6,6 +6,7 @@ Task Teardown    Finish Browser Session
 
 *** Variables ***
 ${CONFIG_FILE}     ${CURDIR}${/}..${/}..${/}..${/}process${/}config.csv
+${RUN_DIR}         ${None}
 ${START_DATE}      ${EMPTY}
 ${END_DATE}        ${EMPTY}
 ${HEADLESS}        ${False}
@@ -13,7 +14,7 @@ ${BROWSER_OPEN}    ${False}
 
 *** Tasks ***
 Download One Demo Statement
-    ${request}=    Prepare Statement Request    ${CONFIG_FILE}    ${START_DATE}    ${END_DATE}
+    ${request}=    Prepare Statement Request    ${CONFIG_FILE}    ${START_DATE}    ${END_DATE}    ${RUN_DIR}
     ${status}=    Open Demo Portal    ${request}[portal_url]    ${request}[demo_delay_seconds]
     IF    ${status} < 200 or ${status} >= 400
         Fail    Portal returned HTTP status ${status}.

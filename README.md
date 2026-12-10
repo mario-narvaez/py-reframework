@@ -28,8 +28,7 @@ the input alone is not enough.
 
 [Watch the three-minute walkthrough](https://youtu.be/bZNKkWT-FmI):
 sample input, bot execution, downloaded statements, and the results CSV.
-A sample run is committed under [process/output/](process/output/).
-The sample includes two deliberately incomplete date ranges, which produce
+The sample input includes two deliberately incomplete date ranges, which produce
 expected business failures.
 
 ## The process at a glance
@@ -65,25 +64,27 @@ some failures can stop a run before a transaction result can be recorded.
 
 ### What each stage does
 
-1. **Initialize** prepares the run once: it loads and validates the settings
-   and input, creates a run folder and results report, opens the browser,
-   signs in, and navigates to Banking.
+1. **Initialize** prepares the run once: it validates the settings, creates a
+   run folder, validates the input and creates a results report, opens the
+   browser, signs in, and navigates to Banking.
 2. **Get transaction data** selects the next row from the already-loaded CSV.
-   There is no external queue or saved position for resuming a batch.
+   The supported run command creates a Robot task for each row. There is no
+   external queue or saved position for resuming a batch.
 3. **Process transaction** checks the row's validation result and performs
    the work for that row. For an eligible range, the bot enters the dates,
    clicks Apply Range, checks the selected range, downloads a text statement,
    clears the fields, and checks the downloaded content.
 4. **Handle the outcome** records success, a business failure, or a system
-   failure when possible. The bot continues, retries an identified temporary
+   failure, or skipped item when possible. The bot continues, retries an identified temporary
    error, or stops, depending on the problem. Error handling happens
    throughout the lifecycle, not only after processing.
 5. **End process** reports the recorded counts and closes the browser when
    open. A batch with recorded failures ends with a nonzero exit code.
 
-The downloaded statements are the **primary output**. The separate results
-CSV tracks recorded outcomes, attempts, file paths, and errors; Robot's
-execution reports provide details about the run.
+The downloaded statements are the **primary output**. The results CSV tracks
+recorded outcomes, attempts, file paths, and errors; Robot's execution reports
+provide details about each item and the run. The supported run command saves
+them together in a unique folder for each run, with statements in `downloads`.
 
 ## How the modules work together
 
@@ -96,7 +97,7 @@ flowchart LR
     Settings["Settings CSV<br/>non-secret settings"] --> Python
     Credentials["Local .env<br/>portal credentials"] --> Python
     Python -->|"Secret input"| Portal
-    Robot["Robot batch task<br/>lifecycle, loop,<br/>recovery decisions"] -->|"Calls"| Python
+    Robot["Robot suite and item tasks<br/>lifecycle and recovery"] -->|"Calls"| Python
     Python -->|"Data and validation results"| Robot
     Robot -->|"Calls"| Portal["Robot portal resource<br/>site actions and selectors"]
     Portal --> Browser["Browser Library<br/>controls Chromium"]
@@ -109,7 +110,7 @@ flowchart LR
 
 | Part | Responsibility |
 | --- | --- |
-| **Robot Framework** and the [batch task](code/robot/tasks/process_transactions.robot) | Run readable keywords that coordinate initialization, the transaction loop, recovery decisions, and cleanup. Robot also generates execution reports. |
+| **Robot Framework** and the [batch workflow](code/robot/tasks/process_transactions.robot) | Run a task per item with shared initialization, recovery, and cleanup. Robot also generates execution reports. |
 | **Portal resource** | Keeps the demo site's navigation, selectors, and browser actions in [one place](code/robot/resources/demo_portal.resource), separate from transaction logic. |
 | **Browser Library** | Controls Chromium through Playwright so the bot can interact with the website and download files. |
 | **Python libraries** | Load and validate settings and CSV rows, check downloaded content, and write results. They return data and error information to the Robot task. |
