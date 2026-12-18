@@ -8,6 +8,7 @@ from py_reframework.exceptions import ConfigurationError, SystemFailure
 from py_reframework.portal_support import prepare_statement_request
 from py_reframework.transactions import (
     initialize_batch,
+    record_run_outcome,
     record_transaction_result,
     reserve_batch_statement_path,
 )
@@ -202,3 +203,23 @@ def test_result_write_failure_stops_the_run(
     monkeypatch.setattr(Path, "open", fail_open)
     with pytest.raises(SystemFailure, match="Cannot write results CSV"):
         record_transaction_result(batch, batch["transactions"][0], "success")
+
+
+def test_run_outcome_records_counts_and_stop_reason() -> None:
+    batch: dict = {}
+    state = {
+        "successes": 2,
+        "business_failures": 1,
+        "system_failures": 0,
+        "skipped": 3,
+        "stop_reason": "Initialization failed: boom",
+        "session_ready": False,
+    }
+    record_run_outcome(batch, state)
+    assert batch["outcome"] == {
+        "successes": 2,
+        "business_failures": 1,
+        "system_failures": 0,
+        "skipped": 3,
+        "stop_reason": "Initialization failed: boom",
+    }

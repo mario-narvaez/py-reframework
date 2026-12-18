@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from robot import run
@@ -15,6 +16,7 @@ from .portal_support import create_run_directory
 from .transactions import initialize_batch
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_RULE = "=" * 60
 
 
 class TransactionSuite(SuiteVisitor):
@@ -23,12 +25,14 @@ class TransactionSuite(SuiteVisitor):
         self.run_dir = run_dir
         self.batch = None
         self.completed = False
+        self.error = ""
 
     def visit_suite(self, suite: TestSuite) -> None:
         suite.setup.config(name="Fail", args=("Cannot prepare transaction tasks.",))
         try:
             batch = initialize_batch(str(self.config_path), str(self.run_dir))
         except SystemFailure as error:
+            self.error = str(error)
             suite.tests.clear()
             task = suite.tests.create(name="Initialize batch")
             task.body.create_keyword(name="No Operation")
@@ -45,6 +49,58 @@ class TransactionSuite(SuiteVisitor):
             task.body.create_keyword(name="Process One Transaction", args=(index,))
         suite.setup.config(name="Begin Transaction Suite", args=(batch,))
         self.completed = True
+
+
+@dataclass(frozen=True)
+class RunOutcome:
+    """What happened to a batch run, independent of its exit code."""
+
+    stopped: bool
+    reason: str = ""
+    counts: dict[str, int] | None = None
+    run_dir: Path | None = None
+
+
+def determine_outcome(modifier: TransactionSuite, run_dir: Path) -> RunOutcome:
+    """Decide from the recorded outcome whether the batch completed or stopped."""
+    if modifier.error:
+        return RunOutcome(True, modifier.error, run_dir=run_dir)
+    if not modifier.completed or modifier.batch is None:
+        return RunOutcome(True, "Robot could not prepare transaction tasks.", run_dir=run_dir)
+    outcome = modifier.batch.get("outcome")
+    if not outcome:
+        return RunOutcome(
+            True, "The run ended before recording its outcome; see log.html.", run_dir=run_dir
+        )
+    counts = {
+        name: outcome[name]
+        for name in ("successes", "business_failures", "system_failures", "skipped")
+    }
+    if outcome["stop_reason"]:
+        return RunOutcome(True, outcome["stop_reason"], counts, run_dir)
+    if sum(counts.values()) < len(modifier.batch["transactions"]):
+        return RunOutcome(
+            True, "Not all transactions were processed; see log.html.", counts, run_dir
+        )
+    return RunOutcome(False, counts=counts, run_dir=run_dir)
+
+
+def format_outcome(outcome: RunOutcome) -> str:
+    lines = [_RULE, "Run stopped" if outcome.stopped else "Run completed"]
+    if outcome.stopped:
+        lines.append(f"  Reason:            {outcome.reason}")
+    if outcome.counts is not None:
+        lines.extend([
+            f"  Successful:        {outcome.counts['successes']}",
+            f"  Business failures: {outcome.counts['business_failures']}",
+            f"  System failures:   {outcome.counts['system_failures']}",
+        ])
+        if outcome.counts["skipped"]:
+            lines.append(f"  Skipped:           {outcome.counts['skipped']}")
+    if outcome.run_dir is not None:
+        lines.append(f"  Output folder:     {outcome.run_dir}")
+    lines.append(_RULE)
+    return "\n".join(lines)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -64,6 +120,8 @@ def main(argv: list[str] | None = None) -> int:
         run_dir = create_run_directory(settings.output_dir)
     except (SystemFailure, OSError, RuntimeError, ValueError) as error:
         print(f"Cannot start run: {error}", file=sys.stderr)
+        if args.task == "batch":
+            print(format_outcome(RunOutcome(True, f"Cannot start run: {error}")), flush=True)
         return 1
 
     task = "process_transactions.robot" if args.task == "batch" else "download_statement.robot"
@@ -82,6 +140,8 @@ def main(argv: list[str] | None = None) -> int:
         options["prerunmodifier"] = modifier
     print(f"Run output: {run_dir}", flush=True)
     result = run(str(task_path), outputdir=str(run_dir), variable=variables, **options)
+    if modifier:
+        print(format_outcome(determine_outcome(modifier, run_dir)), flush=True)
     if modifier and not modifier.completed:
         print("Cannot start run: Robot could not prepare transaction tasks.", file=sys.stderr)
         return 1

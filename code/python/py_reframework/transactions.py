@@ -126,3 +126,15 @@ def record_transaction_result(
             csv.writer(file).writerow(_safe_csv_value(value) for value in values)
     except OSError as failure:
         raise SystemFailure(f"Cannot write results CSV: {batch['results_path']}") from failure
+
+
+@keyword
+def record_run_outcome(batch: dict, state: dict) -> None:
+    """Store the run's final counts and stop reason for the runner to report."""
+    batch["outcome"] = {
+        "successes": int(state["successes"]),
+        "business_failures": int(state["business_failures"]),
+        "system_failures": int(state["system_failures"]),
+        "skipped": int(state.get("skipped", 0)),
+        "stop_reason": str(state.get("stop_reason") or ""),
+    }
