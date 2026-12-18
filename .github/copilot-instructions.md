@@ -56,7 +56,8 @@ structured data for consolidation.
   and operational settings in automation logic.
 - Non-secret operator settings live in the tracked `process/config.csv`.
   Portal credentials live in the ignored root `.env` and can be edited with
-  `Bot_Credentials.bat`; `.env.example` must not contain credentials. A
+  `Bot_Credentials.bat`; `.env.example` must not contain credentials.
+  `Bot_Run.bat` is the separate Windows launcher for running the batch. A
   complete `PORTAL_USERNAME` and `PORTAL_PASSWORD` pair in the environment
   takes precedence over `.env`, while an incomplete pair must fail clearly
   rather than being combined with `.env`. Never print credentials in logs,

@@ -93,6 +93,7 @@ Process One Transaction
     END
 
 Finish Transaction Suite
+    Record Run Outcome    ${BATCH}    ${RUN_STATE}
     Log    Summary: ${RUN_STATE}[successes] succeeded, ${RUN_STATE}[business_failures] business failures, ${RUN_STATE}[system_failures] system failures, ${RUN_STATE}[skipped] skipped.    console=${True}
     IF    ${BROWSER_OPEN}
         Close Browser    ALL

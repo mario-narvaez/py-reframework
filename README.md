@@ -152,9 +152,11 @@ retry, stop, and partial-run rules.
   sensitive; the results CSV includes full local download paths.
 - An interrupted batch cannot resume automatically. Rerunning can download
   an item again, even if an earlier run succeeded.
-- The bot starts from PowerShell and shows the browser by default. It also
-  supports headless mode. The credential manager has a Windows launcher; a
-  one-click launcher for running the bot is not implemented.
+- The bot starts from [Bot_Run.bat](Bot_Run.bat) or PowerShell and shows the
+  browser by default. It also supports headless mode, which the launcher
+  offers as a choice at startup. The launcher ends with a "Run completed" or
+  "Run stopped" summary; credentials have their own
+  launcher, [Bot_Credentials.bat](Bot_Credentials.bat).
 
 ## Getting started and exploring further
 

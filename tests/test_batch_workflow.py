@@ -248,6 +248,14 @@ def run_unified(
     )
 
 
+def summary(result: subprocess.CompletedProcess) -> list[str]:
+    """Return the final run summary block printed by the runner."""
+    lines = result.stdout.splitlines()
+    starts = [i for i, line in enumerate(lines) if line in ("Run completed", "Run stopped")]
+    assert starts, result.stdout + result.stderr
+    return [line.strip() for line in lines[starts[-1]:]]
+
+
 def test_unified_batch_keeps_each_run_and_its_reports_together(
     tmp_path: Path, portal
 ) -> None:
@@ -275,6 +283,17 @@ def test_unified_batch_keeps_each_run_and_its_reports_together(
             statuses.append([row["status"] for row in csv.DictReader(file)])
         assert "admin123" not in (run_dir / "output.xml").read_text(encoding="utf-8")
     assert sorted(statuses) == [["success"], ["success", "business_failure"]]
+    assert summary(first)[:4] == [
+        "Run completed", "Successful:        1", "Business failures: 0",
+        "System failures:   0",
+    ]
+    assert summary(second)[:4] == [
+        "Run completed", "Successful:        1", "Business failures: 1",
+        "System failures:   0",
+    ]
+    assert any(
+        line == f"Output folder:     {path}" for path in runs for line in summary(first)
+    )
 
 
 def test_unified_batch_reports_each_item_and_links_its_failure_evidence(
@@ -341,6 +360,12 @@ def test_unified_batch_skips_remaining_items_after_system_failure(
     assert [row["status"] for row in rows] == ["system_failure", "skipped"]
     assert rows[1]["attempts"] == "0"
     assert "stopped" in rows[1]["error"]
+    lines = summary(result)
+    assert lines[0] == "Run stopped"
+    assert lines[1].startswith("Reason:            Run stopped after a non-retryable failure")
+    assert "System failures:   1" in lines
+    assert "Skipped:           1" in lines
+    assert f"Output folder:     {run_dir}" in lines
 
 
 def test_unified_initialization_failure_skips_items_and_returns_nonzero(
@@ -360,6 +385,10 @@ def test_unified_initialization_failure_skips_items_and_returns_nonzero(
     assert [row["status"] for row in read_results(tmp_path)] == ["skipped", "skipped"]
     assert "Initialization failed" in result.stdout
     assert "Suite teardown failed" in (run_dir / "output.xml").read_text(encoding="utf-8")
+    lines = summary(result)
+    assert lines[0] == "Run stopped"
+    assert lines[1].startswith("Reason:            Initialization failed")
+    assert "Skipped:           2" in lines
 
 
 def test_unified_batch_stops_after_three_system_failures(
@@ -385,6 +414,11 @@ def test_unified_batch_stops_after_three_system_failures(
         "system_failure", "system_failure", "system_failure", "skipped"
     ]
     assert portal.requests == 3
+    lines = summary(result)
+    assert lines[:2] == [
+        "Run stopped", "Reason:            Stopped after 3 consecutive system failures."
+    ]
+    assert "System failures:   3" in lines
 
 
 def test_unified_batch_treats_transaction_ids_as_data(
@@ -435,6 +469,11 @@ def test_unified_run_keeps_reports_when_input_initialization_fails(
     assert (runs[0] / "output.xml").is_file()
     assert not (runs[0] / "results.csv").exists()
     assert "Input CSV must contain at least one transaction" in result.stdout
+    lines = summary(result)
+    assert lines[:2] == [
+        "Run stopped", "Reason:            Input CSV must contain at least one transaction"
+    ]
+    assert f"Output folder:     {runs[0]}" in lines
 
 
 def test_unified_run_keeps_failure_screenshots_in_its_run_folder(
@@ -492,6 +531,8 @@ def test_unified_run_reports_invalid_settings_before_robot_starts(
     result = run_unified(tmp_path, env)
     assert result.returncode != 0
     assert "Cannot start run:" in result.stderr
+    assert summary(result)[0] == "Run stopped"
+    assert "Reason:            Cannot start run:" in summary(result)[1]
     assert not (tmp_path / "process" / "output").exists()
     assert portal.requests == 0
 
@@ -791,3 +832,30 @@ def test_interrupted_run_retains_only_completed_results(tmp_path: Path, portal) 
             process.wait(timeout=15)
     assert process.returncode != 0
     assert [row["transaction_id"] for row in read_results(tmp_path)] == ["broken"]
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32"
+    or not (ROOT / ".venv" / "Scripts" / "python.exe").is_file()
+    or not (ROOT / ".venv" / "ms-playwright").is_dir(),
+    reason="The Windows launcher needs the project's .venv and installed Chromium",
+)
+def test_windows_launcher_reports_completed_run_despite_nonzero_exit(
+    tmp_path: Path, portal
+) -> None:
+    _, env = prepare_batch(
+        tmp_path, portal,
+        "one,2025-01-01,2025-01-31\nbad,2025-02-30,2025-03-01\n",
+    )
+    env.pop("PYTHONPATH")
+    result = subprocess.run(
+        ["cmd", "/c", str(ROOT / "Bot_Run.bat"),
+         "--config", str(tmp_path / "settings.csv"), "--headless"],
+        cwd=tmp_path, env=env, stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode != 0
+    assert summary(result)[:4] == [
+        "Run completed", "Successful:        1", "Business failures: 1",
+        "System failures:   0",
+    ]
