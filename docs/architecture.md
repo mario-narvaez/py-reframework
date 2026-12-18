@@ -170,6 +170,7 @@ Values cross the boundary as plain data, which keeps each side easy to test:
 | `result` | Robot | Robot | `status`, `download_path`, `error`, and `http_status` when retrying. |
 | Statement check | Python | Robot | `True` or `False`; unreadable files raise a system failure. |
 | Credentials | Python | Robot | Published to the environment; `Fill Secret` reads them at login. |
+| `batch["outcome"]` | Robot (`Record Run Outcome`) | Python runner | Final counts and stop reason; the runner prints "Run completed" or "Run stopped" from it instead of from the exit code. |
 
 Python catches `BusinessRuleError` while validating a row and returns the row
 with an explicit error message. Robot checks that value; it does not depend
@@ -204,7 +205,8 @@ configuration remain at the repository root.
 | Portal credentials | [.env.example](../.env.example), [Bot_Credentials.bat](../Bot_Credentials.bat) | Credential key template and Windows manager launcher; the real root `.env` is local and ignored by Git. |
 | Sample input | [process/input/transactions.csv](../process/input/transactions.csv) | Example date ranges, including two deliberately invalid rows. |
 | Robot orchestration | [code/robot/tasks/process_transactions.robot](../code/robot/tasks/process_transactions.robot), [code/robot/tasks/download_statement.robot](../code/robot/tasks/download_statement.robot) | Batch and individual-statement tasks. |
-| Run command | [code/python/py_reframework/run.py](../code/python/py_reframework/run.py) | Creates a unique run folder and starts Robot with that folder. |
+| Run command | [code/python/py_reframework/run.py](../code/python/py_reframework/run.py) | Creates a unique run folder, starts Robot with that folder, and prints the run summary. |
+| Run launcher | [Bot_Run.bat](../Bot_Run.bat) | Windows launcher that asks for a visible or headless browser, sets the Python and Playwright paths, and runs the run command in a visible console. |
 | Portal actions | [code/robot/resources/demo_portal.resource](../code/robot/resources/demo_portal.resource) | Demo selectors, navigation, download, screenshots, and cleanup. |
 | Python configuration | [code/python/py_reframework/config.py](../code/python/py_reframework/config.py) | Settings parsing, validation, and path resolution. |
 | Python credential handling | [code/python/py_reframework/credential_store.py](../code/python/py_reframework/credential_store.py), [code/python/py_reframework/credential_manager.py](../code/python/py_reframework/credential_manager.py) | Credential loading/saving and the Tkinter manager. |

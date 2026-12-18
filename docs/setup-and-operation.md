@@ -141,8 +141,47 @@ interaction or keep the browser open at the end. This is for observation, not
 reliability: readiness checks and timeouts still apply. The preset values are
 project choices, not industry standards.
 
-`Bot_Credentials.bat` opens the credential manager only; a launcher for
-running the automation itself is not implemented.
+### Run with the launcher
+
+On Windows, double-click `Bot_Run.bat` in the repository root after setup. It
+uses `.venv\Scripts\python.exe`, sets `PYTHONPATH` and
+`PLAYWRIGHT_BROWSERS_PATH`, and runs the same `py_reframework.run` command in
+a console window that stays open until you press a key. It first asks how to
+run:
+
+```text
+How do you want to run the bot?
+  [V] Visible browser - watch it work
+  [H] Headless - no browser window, faster
+Press V or H:
+```
+
+Both modes perform the same steps and checks and produce the same results,
+reports, and failure screenshots; headless only skips the browser window and
+the demo pacing. If the launcher receives no answer, it runs with a visible
+browser. Arguments are passed through and skip the question, so a shortcut or
+scheduled task can run `Bot_Run.bat --headless` without waiting for input. If
+the Python environment or Chromium is missing, it says so and stops.
+`Bot_Credentials.bat` is separate and only opens the credential manager.
+
+Every batch run, from the launcher or PowerShell, ends with a summary:
+
+```text
+============================================================
+Run completed
+  Successful:        5
+  Business failures: 2
+  System failures:   0
+  Output folder:     C:\...\process\output\2026-12-18_10-00-00
+============================================================
+```
+
+**Run completed** means every item was processed, even if some failed.
+**Run stopped** shows the reason, for example an initialization failure,
+a non-retryable error, or three consecutive system failures, along with the
+counts recorded so far, the skipped items, and the output folder when one
+was created. The exit code is nonzero in both cases when anything failed,
+so use the summary, not the exit code, to tell them apart.
 
 The batch logs in and opens Banking during initialization. For each eligible
 row, it enters the dates, clicks Apply Range, checks the visible Selected
@@ -229,8 +268,9 @@ Robot tasks or coordinate the report and run folders.
   This includes content-check failures and does not prove a portal-wide outage.
 - Unexpected browser errors, rejected credentials, non-retryable HTTP
   responses, and other run-wide failures stop immediately. Any recorded
-  failure makes the task return a nonzero exit code. The console summarizes
-  recorded outcomes; the Robot log provides more detail.
+  failure makes the task return a nonzero exit code, whether the batch
+  finished or stopped. The final console summary reports "Run completed" or
+  "Run stopped" from the recorded outcome; the Robot log provides more detail.
 - Missing or malformed input, configuration errors during initialization,
   and results-write failures stop the run and may leave no row for the
   failure. Previously downloaded files and a partial report can remain,
