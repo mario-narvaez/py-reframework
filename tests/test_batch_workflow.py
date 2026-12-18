@@ -832,3 +832,30 @@ def test_interrupted_run_retains_only_completed_results(tmp_path: Path, portal) 
             process.wait(timeout=15)
     assert process.returncode != 0
     assert [row["transaction_id"] for row in read_results(tmp_path)] == ["broken"]
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32"
+    or not (ROOT / ".venv" / "Scripts" / "python.exe").is_file()
+    or not (ROOT / ".venv" / "ms-playwright").is_dir(),
+    reason="The Windows launcher needs the project's .venv and installed Chromium",
+)
+def test_windows_launcher_reports_completed_run_despite_nonzero_exit(
+    tmp_path: Path, portal
+) -> None:
+    _, env = prepare_batch(
+        tmp_path, portal,
+        "one,2025-01-01,2025-01-31\nbad,2025-02-30,2025-03-01\n",
+    )
+    env.pop("PYTHONPATH")
+    result = subprocess.run(
+        ["cmd", "/c", str(ROOT / "Bot_Run.bat"),
+         "--config", str(tmp_path / "settings.csv"), "--headless"],
+        cwd=tmp_path, env=env, stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode != 0
+    assert summary(result)[:4] == [
+        "Run completed", "Successful:        1", "Business failures: 1",
+        "System failures:   0",
+    ]
